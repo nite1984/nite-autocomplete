@@ -97,7 +97,7 @@ The package starts searching when the input changes and its trimmed value has at
 
 Searches start immediately by default. Set `debounceMs: 200` (or another non-negative number of milliseconds) to wait until typing pauses. The default of `0` keeps existing request timing. Terms shorter than `minLength`, selection, and reset cancel a waiting search.
 
-`ajaxSourceUrl(term)` receives the trimmed term. Build and encode the URL in that callback, for example with `encodeURIComponent(term)` as shown above. The package sends a GET request with `X-Requested-With: XMLHttpRequest` and expects a JSON array.
+`ajaxSourceUrl(term)` receives the trimmed term. If the callback places that exact term as a complete query parameter value without encoding it (for example, `?term=` followed by `term`), the package encodes it before fetching. Already encoded query values are left unchanged. Continue to use `encodeURIComponent(term)` in new callbacks, especially when putting the term in a path or transforming it before adding it to a URL. The package sends a GET request with `X-Requested-With: XMLHttpRequest` and expects a JSON array.
 
 `renderDropdownElement(item)` returns HTML, which is inserted into the dropdown. Escape untrusted values when building that HTML. `renderSelectedElement(item)` sets the input value.
 

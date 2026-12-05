@@ -104,6 +104,24 @@
             latest.input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, keyCode: 13, which: 13 }));
             check(latest.selected.length === 1 && latest.widget.getSelectedElement().name === 'Marco', 'Keyboard selection calls the existing callback');
 
+            //MS-20261205 - Protegge i parametri grezzi senza ricodificare quelli gia codificati
+            for (const term of ['ros&x', 'abc#def', 'a+b', '100%']) {
+                const rawUrl = createWidget({ ajaxSourceUrl: (value) => `/search?term=${value}` });
+                editInput(rawUrl.input, term);
+                check(requests.length === 1 && requests[0].url === `/search?term=${encodeURIComponent(term)}`, `Raw query term is encoded: ${term}`);
+                await respond([]);
+
+                const encodedUrl = createWidget();
+                editInput(encodedUrl.input, term);
+                check(requests.length === 1 && requests[0].url === `/search?term=${encodeURIComponent(term)}`, `Encoded query term is not encoded twice: ${term}`);
+                await respond([]);
+            }
+
+            const otherQuery = createWidget({ ajaxSourceUrl: (value) => `/search?type=patient&q=${value}&lang=it` });
+            editInput(otherQuery.input, 'ros&x');
+            check(requests.length === 1 && requests[0].url === '/search?type=patient&q=ros%26x&lang=it', 'Other query parameters and query names are preserved');
+            await respond([]);
+
             const reset = createWidget();
             editInput(reset.input, 'anna');
             reset.widget.reset();

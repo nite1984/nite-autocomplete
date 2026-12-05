@@ -273,9 +273,43 @@ const NiteAutocomplete = (function () {
       }
     });
 
+    //MS-20261205 - Codifica il termine non codificato in un parametro della query
+    function getSearchUrl(term) {
+      const url = settings.ajaxSourceUrl(term);
+      if (typeof url !== "string") {
+        return url;
+      }
+
+      const encodedTerm = encodeURIComponent(term);
+      if (encodedTerm === term) {
+        return url;
+      }
+
+      const queryStart = url.indexOf("?");
+      if (queryStart === -1) {
+        return url;
+      }
+
+      const rawValue = "=" + term;
+      let valueStart = url.indexOf(rawValue, queryStart);
+
+      while (valueStart !== -1) {
+        const valueEnd = valueStart + rawValue.length;
+        const nextCharacter = url[valueEnd];
+
+        if (nextCharacter === undefined || nextCharacter === "&" || nextCharacter === "#") {
+          return url.slice(0, valueStart + 1) + encodedTerm + url.slice(valueEnd);
+        }
+
+        valueStart = url.indexOf(rawValue, valueStart + 1);
+      }
+
+      return url;
+    }
+
     /**/
     async function fetchSearchResults(term) {
-      const req = await fetch(settings.ajaxSourceUrl(term), {
+      const req = await fetch(getSearchUrl(term), {
         method: "GET",
         headers: {
           "X-Requested-With": "XMLHttpRequest",
