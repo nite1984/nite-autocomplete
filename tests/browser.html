@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>NiteAutocomplete browser checks</title>
+    <style>
+        .dropdown-menu { display: none; }
+        .dropdown-menu.show { display: block; }
+        .dropdown-item { display: block; }
+        .dropdown-item.active { background: #ddd; }
+    </style>
+</head>
+<body>
+    <h1>NiteAutocomplete browser checks</h1>
+    <p>Open this file in a browser. The checks run automatically and print PASS or FAIL below.</p>
+    <pre id="results">Running...</pre>
+    <div id="fixtures"></div>
+    <script>window.module = { exports: {} };</script>
+    <script src="../src/index.js"></script>
+    <script>
+        const AutocompleteClass = window.module.exports;
+        const requests = [];
+        const failures = [];
+        const results = document.querySelector('#results');
+        let nextId = 0;
+        let browserError = null;
+
+        window.addEventListener('error', (event) => {
+            browserError = event.message;
+        });
+
+        window.fetch = (url, options) => new Promise((resolve, reject) => {
+            requests.push({ url, options, resolve, reject });
+        });
+
+        //MS-20261205 - Crea un campo isolato per ogni verifica
+        function createWidget(options = {}) {
+            nextId += 1;
+            const wrapper = document.createElement('div');
+            wrapper.innerHTML = `<input id="input-${nextId}"><span class="dropdown-icon"></span>`;
+            document.querySelector('#fixtures').appendChild(wrapper);
+            const input = wrapper.querySelector('input');
+            const selected = [];
+            const deselected = [];
+            const errors = [];
+            const widget = new AutocompleteClass({
+                inputSelector: `#input-${nextId}`,
+                ajaxSourceUrl: (term) => `/search?term=${encodeURIComponent(term)}`,
+                renderDropdownElement: (item) => `${item.name}<br><em>detail</em>`,
+                renderSelectedElement: (item) => item.name,
+                selectCallback: (item) => selected.push(item),
+                deselectCallback: () => deselected.push(true),
+                ajaxErrorCallback: (error) => errors.push(error),
+                ...options
+            });
+            return { input, widget, menu: wrapper.querySelector('.dropdown-menu'), selected, deselected, errors };
+        }
+
+        //MS-20261205 - Simula una modifica del valore per le versioni vecchie e nuove
+        function editInput(input, value) {
+            input.value = value;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a', keyCode: 65, which: 65 }));
+        }
+
+        //MS-20261205 - Attende che le promesse di ricerca abbiano aggiornato il menu
+        async function flush() {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+
+        //MS-20261205 - Completa la prima richiesta controllata dalla verifica
+        async function respond(items) {
+            const request = requests.shift();
+            if (!request) {
+                throw new Error('Expected a pending request');
+            }
+            request.resolve({ ok: true, json: async () => items });
+            await flush();
+            return request;
+        }
+
+        //MS-20261205 - Registra una condizione verificata nel browser
+        function check(condition, message) {
+            if (!condition) {
+                failures.push(message);
+            }
+            results.textContent += `${condition ? 'PASS' : 'FAIL'} ${message}\n`;
+        }
+
+        //MS-20261205 - Esegue i casi di regressione con richieste controllate
+        async function runChecks() {
+            results.textContent = '';
+
+            const latest = createWidget();
+            editInput(latest.input, 'mar');
+            check(requests.length === 1 && requests[0].url.endsWith('mar'), 'First eligible input starts a request');
+            editInput(latest.input, 'marco');
+            await respond([{ name: 'Old result' }]);
+            check(!latest.menu.classList.contains('show'), 'Old results stay hidden after input changes');
+            check(requests.length === 1 && requests[0].url.endsWith('marco'), 'Latest term is requested once after the first request');
+            await respond([{ name: 'Marco' }]);
+            check(latest.menu.textContent.includes('Marco') && latest.menu.innerHTML.includes('<em>detail</em>'), 'HTML renderer and latest results are preserved');
+            latest.input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, keyCode: 40, which: 40 }));
+            latest.input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, keyCode: 13, which: 13 }));
+            check(latest.selected.length === 1 && latest.widget.getSelectedElement().name === 'Marco', 'Keyboard selection calls the existing callback');
+
+            const reset = createWidget();
+            editInput(reset.input, 'anna');
+            reset.widget.reset();
+            await respond([{ name: 'Anna' }]);
+            check(!reset.menu.classList.contains('show') && reset.input.value === '' && reset.deselected.length === 1, 'Reset invalidates an active request');
+
+            const preset = createWidget();
+            editInput(preset.input, 'luca');
+            preset.widget.setSelectedElement({ name: 'Selected Luca' });
+            await respond([{ name: 'Old Luca' }]);
+            check(preset.widget.getSelectedElement().name === 'Selected Luca' && !preset.menu.classList.contains('show'), 'setSelectedElement invalidates an active request');
+
+            const short = createWidget();
+            editInput(short.input, 'anna');
+            editInput(short.input, 'an');
+            await respond([{ name: 'Anna' }]);
+            check(requests.length === 0 && !short.menu.classList.contains('show'), 'Input below minLength clears pending results');
+
+            const failed = createWidget();
+            editInput(failed.input, 'maria');
+            editInput(failed.input, 'mario');
+            requests.shift().reject(new Error('Network failed'));
+            await flush();
+            check(failed.errors.length === 1 && requests.length === 1 && requests[0].url.endsWith('mario'), 'A failed request still starts the latest pending term');
+            await respond([]);
+            failed.input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, keyCode: 40, which: 40 }));
+            check(browserError === null, 'Arrow key is safe with no selectable results');
+            failed.menu.querySelector('a').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+            check(failed.selected.length === 0, 'No-results row cannot be selected');
+
+            const debounce = createWidget({ debounceMs: 30 });
+            editInput(debounce.input, 'jul');
+            editInput(debounce.input, 'julia');
+            check(requests.length === 0, 'Debounce waits before requesting');
+            await new Promise((resolve) => setTimeout(resolve, 45));
+            check(requests.length === 1 && requests[0].url.endsWith('julia'), 'Debounce sends only the latest term');
+            await respond([{ name: 'Julia' }]);
+            editInput(debounce.input, 'julie');
+            debounce.widget.reset();
+            await new Promise((resolve) => setTimeout(resolve, 45));
+            check(requests.length === 0, 'Reset cancels a waiting debounce timer');
+
+            const queued = createWidget({ debounceMs: 20 });
+            editInput(queued.input, 'first');
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            editInput(queued.input, 'latest');
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            check(requests.length === 1, 'Debounce does not overlap an active request');
+            await respond([{ name: 'First' }]);
+            check(!queued.menu.classList.contains('show') && requests.length === 1 && requests[0].url.endsWith('latest'), 'Debounced latest term runs after an active request');
+            await respond([{ name: 'Latest' }]);
+
+            const pasted = createWidget({ disableOnSelect: false });
+            pasted.input.value = 'paste';
+            pasted.input.dispatchEvent(new Event('input', { bubbles: true }));
+            check(requests.length === 1 && requests[0].url.endsWith('paste'), 'Input event alone starts a search');
+            await respond([{ name: 'Paste' }]);
+            pasted.menu.querySelector('a').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+            check(pasted.selected.length === 1 && !pasted.input.disabled, 'Mouse selection preserves disableOnSelect false');
+
+            const composed = createWidget();
+            composed.input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+            composed.input.value = 'あいう';
+            composed.input.dispatchEvent(new Event('input', { bubbles: true }));
+            check(requests.length === 0, 'Composition input does not start a search');
+            composed.input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+            composed.input.dispatchEvent(new Event('input', { bubbles: true }));
+            check(requests.length === 1, 'Completed composition starts one search');
+            await respond([]);
+            check(requests.length === 0, 'Final input event does not duplicate a composition search');
+
+            document.body.dataset.failed = String(failures.length);
+            results.textContent += `\n${failures.length} failure(s)\n`;
+        }
+
+        runChecks().catch((error) => {
+            document.body.dataset.failed = 'fatal';
+            results.textContent += `FATAL ${error.stack}\n`;
+        });
+    </script>
+</body>
+</html>
+

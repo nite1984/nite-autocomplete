@@ -19,7 +19,7 @@ window.NiteAutocomplete = NiteAutocomplete;
 const autocomplete = new NiteAutocomplete({
     inputSelector: '#input-autocomplete',
     ajaxSourceUrl: (term) => {
-        return 'my/autocomplete/route?term=' + term;
+        return 'my/autocomplete/route?term=' + encodeURIComponent(term);
     },
     renderDropdownElement: (el) => {
         return el.name + ' ' + el.surname;
@@ -78,6 +78,7 @@ const defaults = {
         return el;
     },
     minLength: 3,
+    debounceMs: 0,
     disableOnSelect: true,
     disableResetIcon: false,
     selectCallback: null,
@@ -89,3 +90,17 @@ const defaults = {
     }
 };
 ```
+
+## Search behavior
+
+The package starts searching when the input changes and its trimmed value has at least `minLength` characters. Paste and cut work like typing. Only one request runs at a time; when the input changes during a request, only the latest eligible term is searched next. Results from older input values are not displayed. Selection and `reset()` discard pending results.
+
+Searches start immediately by default. Set `debounceMs: 200` (or another non-negative number of milliseconds) to wait until typing pauses. The default of `0` keeps existing request timing. Terms shorter than `minLength`, selection, and reset cancel a waiting search.
+
+`ajaxSourceUrl(term)` receives the trimmed term. Build and encode the URL in that callback, for example with `encodeURIComponent(term)` as shown above. The package sends a GET request with `X-Requested-With: XMLHttpRequest` and expects a JSON array.
+
+`renderDropdownElement(item)` returns HTML, which is inserted into the dropdown. Escape untrusted values when building that HTML. `renderSelectedElement(item)` sets the input value.
+
+## Browser checks
+
+Open `tests/browser.html` in a browser. It runs dependency-free checks for slow responses, the latest term, debounce, errors, keyboard selection, reset, mouse selection, and text composition. The page displays PASS or FAIL for each check.
